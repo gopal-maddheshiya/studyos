@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Sparkles,
   RotateCcw,
@@ -9,44 +10,66 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../api/client.js';
-import type { IRevisionSchedule, IScheduledStudyBlock } from '../api/types.js';
+import type { IRevisionSchedule, IScheduledStudyBlock, ITopic } from '../api/types.js';
 
 interface DashboardPageProps {
-  onStartSession: (topicId: string, topicName: string) => void;
+  onStartSession: (topicId: string, topicName: string, timetableBlockId?: string) => void;
   onOpenRevision: (revision: IRevisionSchedule) => void;
+  refreshKey?: number;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onStartSession,
   onOpenRevision,
+  refreshKey = 0,
 }) => {
+  const navigate = useNavigate();
   const [revisions, setRevisions] = useState<IRevisionSchedule[]>([]);
   const [dailyPlan, setDailyPlan] = useState<any | null>(null);
   const [analytics, setAnalytics] = useState<any | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [fallbackTopic, setFallbackTopic] = useState<ITopic | null>(null);
   const [seeding, setSeeding] = useState<boolean>(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
-      const [revData, planData, anaData] = await Promise.all([
+      const [revData, planData, anaData, subData] = await Promise.all([
         api.getDueRevisions().catch(() => ({ revisions: [], count: 0 })),
         api.getDailyPlan().catch(() => null),
         api.getAnalytics().catch(() => null),
+        api.getSubjects().catch(() => ({ subjects: [] })),
       ]);
 
       setRevisions(revData.revisions);
       setDailyPlan(planData);
       setAnalytics(anaData);
+      const firstTopic = (subData.subjects || []).flatMap((s) => s.topics || [])[0] || null;
+      setFallbackTopic(firstTopic);
     } catch (err) {
       console.error(err);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    let active = true;
+    Promise.all([
+      api.getDueRevisions().catch(() => ({ revisions: [], count: 0 })),
+      api.getDailyPlan().catch(() => null),
+      api.getAnalytics().catch(() => null),
+      api.getSubjects().catch(() => ({ subjects: [] })),
+    ])
+      .then(([revData, planData, anaData, subData]) => {
+        if (!active) return;
+        setRevisions(revData.revisions);
+        setDailyPlan(planData);
+        setAnalytics(anaData);
+        const firstTopic = (subData.subjects || []).flatMap((s) => s.topics || [])[0] || null;
+        setFallbackTopic(firstTopic);
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -120,28 +143,51 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
 
             <h2 style={{ fontSize: '22px', fontWeight: 800, marginBottom: '6px' }}>
-              {dailyPlan?.blocks?.[0]?.allocatedTopicId?.name || 'Binary Search & Monotonic Space'}
+              {dailyPlan?.blocks?.[0]?.allocatedTopicId?.name ||
+                fallbackTopic?.name ||
+                'No Topics Scheduled Yet'}
             </h2>
 
             <p style={{ color: 'var(--text-secondary)', fontSize: '14px', maxWidth: '640px' }}>
-              Priority allocation: scheduled for <strong>{dailyPlan?.blocks?.[0]?.plannedMinutes || 60} mins</strong>.
-              Log an active focus session to unlock your post-study diagnostic quiz and advance lifecycle mastery.
+              {dailyPlan?.blocks?.[0]?.allocatedTopicId || fallbackTopic ? (
+                <>
+                  Priority allocation: scheduled for{' '}
+                  <strong>{dailyPlan?.blocks?.[0]?.plannedMinutes || 60} mins</strong>. Log an active focus
+                  session to unlock your post-study diagnostic quiz and advance lifecycle mastery.
+                </>
+              ) : (
+                <>
+                  Seed the starter DSA &amp; System Design curriculum or add a subject in Concept Lab to begin tracking evidence-based mastery.
+                </>
+              )}
             </p>
           </div>
 
           <div style={{ display: 'flex', gap: '12px' }}>
-            <button
-              onClick={() => {
-                const topicId = dailyPlan?.blocks?.[0]?.allocatedTopicId?._id || '670000000000000000000010';
-                const topicName = dailyPlan?.blocks?.[0]?.allocatedTopicId?.name || 'Binary Search & Monotonic Space';
-                onStartSession(topicId, topicName);
-              }}
-              className="btn btn-primary"
-              style={{ padding: '12px 24px', fontSize: '15px' }}
-            >
-              <Play size={18} fill="currentColor" />
-              <span>Launch Focus Session</span>
-            </button>
+            {dailyPlan?.blocks?.[0]?.allocatedTopicId || fallbackTopic ? (
+              <button
+                onClick={() => {
+                  const firstBlock = dailyPlan?.blocks?.[0];
+                  const target = firstBlock?.allocatedTopicId || fallbackTopic!;
+                  const linkedBlockId = firstBlock?.allocatedTopicId ? firstBlock._id : undefined;
+                  onStartSession(target._id, target.name, linkedBlockId);
+                }}
+                className="btn btn-primary"
+                style={{ padding: '12px 24px', fontSize: '15px' }}
+              >
+                <Play size={18} fill="currentColor" />
+                <span>Launch Focus Session</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => navigate('/topics')}
+                className="btn btn-primary"
+                style={{ padding: '12px 24px', fontSize: '15px' }}
+              >
+                <span>Open Concept Lab</span>
+                <ArrowRight size={18} />
+              </button>
+            )}
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   BookOpen,
   Code,
@@ -6,6 +6,11 @@ import {
   Play,
   Sparkles,
   Save,
+  Plus,
+  X,
+  CheckCircle2,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import type { ISubject, ITopic } from '../api/types.js';
@@ -13,48 +18,142 @@ import type { ISubject, ITopic } from '../api/types.js';
 interface ConceptLabPageProps {
   onStartSession: (topicId: string, topicName: string) => void;
   onLaunchQuiz: (topicId: string, topicName: string) => void;
+  refreshKey?: number;
 }
 
 export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
   onStartSession,
   onLaunchQuiz,
+  refreshKey = 0,
 }) => {
   const [subjects, setSubjects] = useState<ISubject[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<ITopic | null>(null);
   const [labData, setLabData] = useState<any | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [savedNotice, setSavedNotice] = useState<boolean>(false);
 
   // Editable fields
   const [notes, setNotes] = useState<string>('');
   const [intuition, setIntuition] = useState<string>('');
+  const [timeComplexity, setTimeComplexity] = useState<string>('O(N)');
+  const [spaceComplexity, setSpaceComplexity] = useState<string>('O(1)');
+  const [codeSnippet, setCodeSnippet] = useState<string>('');
+  const [codeLang, setCodeLang] = useState<string>('python');
 
-  const loadHierarchy = async () => {
-    try {
-      const res = await api.getSubjects();
-      setSubjects(res.subjects);
+  // Create Subject / Topic modal states
+  const [showSubjectModal, setShowSubjectModal] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [newSubColor, setNewSubColor] = useState('#C25E3E');
 
-      if (res.subjects.length > 0 && res.subjects[0].topics.length > 0) {
-        selectTopic(res.subjects[0].topics[0]);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [showTopicModalForSubject, setShowTopicModalForSubject] = useState<string | null>(null);
+  const [newTopicName, setNewTopicName] = useState('');
 
-  useEffect(() => {
-    loadHierarchy();
-  }, []);
-
-  const selectTopic = async (topic: ITopic) => {
+  const selectTopic = useCallback(async (topic: ITopic) => {
     setSelectedTopic(topic);
+    setSavedNotice(false);
     try {
       const data = await api.getTopicLab(topic._id);
       setLabData(data);
       setNotes(data.conceptLab?.personalNotes || '');
       setIntuition(data.conceptLab?.intuition || '');
+      setTimeComplexity(data.conceptLab?.complexity?.time || 'O(N)');
+      setSpaceComplexity(data.conceptLab?.complexity?.space || 'O(1)');
+      setCodeSnippet(data.conceptLab?.codeSnippets?.[0]?.code || '');
+      setCodeLang(data.conceptLab?.codeSnippets?.[0]?.language || 'python');
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  const refreshHierarchy = useCallback(async () => {
+    try {
+      const res = await api.getSubjects();
+      setSubjects(res.subjects);
+      return res.subjects;
+    } catch (err) {
+      console.error(err);
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getSubjects()
+      .then((res) => {
+        if (!active) return;
+        setSubjects(res.subjects);
+        if (res.subjects.length > 0 && res.subjects[0].topics.length > 0) {
+          selectTopic(res.subjects[0].topics[0]);
+        }
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [selectTopic, refreshKey]);
+
+  const handleDeleteSubject = async (subjectId: string, name: string) => {
+    if (!window.confirm(`Delete subject "${name}" and all its topics?`)) return;
+    try {
+      await api.deleteSubject(subjectId);
+      const updated = await refreshHierarchy();
+      if (selectedTopic?.subjectId === subjectId) {
+        const nextTopic = updated.flatMap((s) => s.topics)[0] || null;
+        if (nextTopic) {
+          await selectTopic(nextTopic);
+        } else {
+          setSelectedTopic(null);
+          setLabData(null);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteTopic = async (topic: ITopic) => {
+    if (!window.confirm(`Delete topic "${topic.name}"?`)) return;
+    try {
+      await api.deleteTopic(topic._id);
+      const updated = await refreshHierarchy();
+      const nextTopic = updated.flatMap((s) => s.topics)[0] || null;
+      if (nextTopic) {
+        await selectTopic(nextTopic);
+      } else {
+        setSelectedTopic(null);
+        setLabData(null);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCreateSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSubName.trim()) return;
+    try {
+      await api.createSubject({ name: newSubName.trim(), color: newSubColor });
+      setShowSubjectModal(false);
+      setNewSubName('');
+      await refreshHierarchy();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCreateTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!showTopicModalForSubject || !newTopicName.trim()) return;
+    try {
+      const res = await api.createTopic({
+        subjectId: showTopicModalForSubject,
+        name: newTopicName.trim(),
+      });
+      setShowTopicModalForSubject(null);
+      setNewTopicName('');
+      await refreshHierarchy();
+      await selectTopic(res.topic);
     } catch (err) {
       console.error(err);
     }
@@ -63,11 +162,27 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
   const handleSaveNotes = async () => {
     if (!selectedTopic) return;
     setSaving(true);
+    setSavedNotice(false);
     try {
       await api.updateTopicLab(selectedTopic._id, {
         personalNotes: notes,
         intuition,
+        complexity: {
+          time: timeComplexity,
+          space: spaceComplexity,
+          explanation: labData?.conceptLab?.complexity?.explanation || '',
+        },
+        codeSnippets: codeSnippet.trim()
+          ? [
+              {
+                language: codeLang,
+                title: labData?.conceptLab?.codeSnippets?.[0]?.title || 'Canonical Implementation',
+                code: codeSnippet,
+              },
+            ]
+          : [],
       });
+      setSavedNotice(true);
     } catch (err) {
       console.error(err);
     } finally {
@@ -91,6 +206,14 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
           <h2 style={{ fontSize: '18px', fontWeight: 800 }}>Knowledge Base</h2>
+          <button
+            onClick={() => setShowSubjectModal(true)}
+            className="btn btn-secondary"
+            style={{ fontSize: '12px', padding: '5px 10px' }}
+          >
+            <Plus size={14} />
+            <span>Subject</span>
+          </button>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -100,7 +223,7 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  justifyContent: 'space-between',
                   fontSize: '13px',
                   fontWeight: 800,
                   color: 'var(--text-muted)',
@@ -110,8 +233,26 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
                   paddingLeft: '8px',
                 }}
               >
-                <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: sub.color }} />
-                <span>{sub.name}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: sub.color }} />
+                  <span>{sub.name}</span>
+                </div>
+                <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                  <button
+                    onClick={() => setShowTopicModalForSubject(sub._id)}
+                    title="Add Topic to Subject"
+                    style={{ background: 'none', color: 'var(--accent-terracotta)', padding: '2px 4px' }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                  <button
+                    onClick={() => handleDeleteSubject(sub._id, sub.name)}
+                    title="Delete Subject"
+                    style={{ background: 'none', color: 'var(--text-muted)', padding: '2px 4px' }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -193,6 +334,15 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
                 >
                   <Sparkles size={16} />
                   <span>Diagnostic Quiz</span>
+                </button>
+
+                <button
+                  onClick={() => handleDeleteTopic(selectedTopic)}
+                  title="Delete Topic"
+                  className="btn btn-outline"
+                  style={{ padding: '8px 10px', color: 'var(--state-decay)' }}
+                >
+                  <Trash2 size={16} />
                 </button>
               </div>
             </div>
@@ -280,33 +430,60 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
               />
             </div>
 
-            {/* Canonical Code Implementation */}
-            {labData?.conceptLab?.codeSnippets?.length > 0 && (
-              <div className="card" style={{ marginBottom: '28px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Code size={18} color="var(--accent-terracotta)" />
-                    <h3 style={{ fontSize: '17px', fontWeight: 800 }}>
-                      Canonical Code ({labData.conceptLab.codeSnippets[0].language})
-                    </h3>
-                  </div>
+            {/* Canonical Code & Complexity */}
+            <div className="card" style={{ marginBottom: '28px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Code size={18} color="var(--accent-terracotta)" />
+                  <h3 style={{ fontSize: '17px', fontWeight: 800 }}>Canonical Code & Complexity</h3>
                 </div>
-
-                <pre
-                  style={{
-                    backgroundColor: '#1E1B18',
-                    color: '#F5F5F4',
-                    padding: '20px',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '13px',
-                    lineHeight: 1.6,
-                    overflowX: 'auto',
-                  }}
-                >
-                  <code>{labData.conceptLab.codeSnippets[0].code}</code>
-                </pre>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    value={timeComplexity}
+                    onChange={(e) => setTimeComplexity(e.target.value)}
+                    placeholder="Time: O(...)"
+                    style={{ width: '110px', padding: '5px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
+                  />
+                  <input
+                    type="text"
+                    value={spaceComplexity}
+                    onChange={(e) => setSpaceComplexity(e.target.value)}
+                    placeholder="Space: O(...)"
+                    style={{ width: '110px', padding: '5px 8px', fontSize: '12px', fontFamily: 'var(--font-mono)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
+                  />
+                  <select
+                    value={codeLang}
+                    onChange={(e) => setCodeLang(e.target.value)}
+                    style={{ padding: '5px 8px', fontSize: '12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    <option value="python">python</option>
+                    <option value="typescript">typescript</option>
+                    <option value="cpp">cpp</option>
+                    <option value="java">java</option>
+                  </select>
+                </div>
               </div>
-            )}
+
+              <textarea
+                value={codeSnippet}
+                onChange={(e) => setCodeSnippet(e.target.value)}
+                rows={8}
+                placeholder="Paste canonical template or reference solution..."
+                style={{
+                  width: '100%',
+                  backgroundColor: '#1E1B18',
+                  color: '#F5F5F4',
+                  padding: '16px',
+                  borderRadius: 'var(--radius-sm)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '13px',
+                  lineHeight: 1.6,
+                  border: '1px solid var(--border-subtle)',
+                  resize: 'vertical',
+                }}
+              />
+            </div>
 
             {/* Personal Notes Editor */}
             <div className="card" style={{ marginBottom: '28px' }}>
@@ -316,10 +493,17 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
                   <h3 style={{ fontSize: '17px', fontWeight: 800 }}>Personal Insights & Edge Cases</h3>
                 </div>
 
-                <button onClick={handleSaveNotes} disabled={saving} className="btn btn-secondary" style={{ fontSize: '12px' }}>
-                  <Save size={14} />
-                  <span>{saving ? 'Saving...' : 'Save Notes'}</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {savedNotice && (
+                    <span style={{ fontSize: '12px', color: 'var(--state-retained)', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                      <CheckCircle2 size={14} /> Saved
+                    </span>
+                  )}
+                  <button onClick={handleSaveNotes} disabled={saving} className="btn btn-primary" style={{ fontSize: '12px' }}>
+                    <Save size={14} />
+                    <span>{saving ? 'Saving...' : 'Save Lab Changes'}</span>
+                  </button>
+                </div>
               </div>
 
               <textarea
@@ -341,13 +525,83 @@ export const ConceptLabPage: React.FC<ConceptLabPageProps> = ({
                 }}
               />
             </div>
+
+            {/* Topic-Linked Mistakes */}
+            {labData?.mistakes?.length > 0 && (
+              <div className="card" style={{ marginBottom: '28px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                  <AlertTriangle size={18} color="var(--state-decay)" />
+                  <h3 style={{ fontSize: '17px', fontWeight: 800 }}>
+                    Topic Mistakes ({labData.mistakes.length})
+                  </h3>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {labData.mistakes.map((m: any) => (
+                    <div
+                      key={m._id}
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: 'var(--radius-sm)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span className="badge badge-LEARNING" style={{ fontSize: '10px' }}>{m.rootCause}</span>
+                        <span className={`badge badge-${m.status}`} style={{ fontSize: '10px' }}>{m.status}</span>
+                      </div>
+                      <div style={{ fontSize: '14px', fontWeight: 600 }}>{m.prompt}</div>
+                      <div style={{ fontSize: '12px', color: 'var(--accent-terracotta)', marginTop: '4px', fontWeight: 600 }}>
+                        Rule: {m.oneLineRule}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div style={{ textAlign: 'center', padding: '64px', color: 'var(--text-muted)' }}>
-            Select a topic from the left sidebar to enter the Concept Lab.
+            Select or create a topic from the left sidebar to enter the Concept Lab.
           </div>
         )}
       </div>
+
+      {/* Create Subject Modal */}
+      {showSubjectModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(28, 25, 23, 0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120, padding: '16px' }}>
+          <div className="card" style={{ width: '100%', maxWidth: '420px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ fontSize: '18px', fontWeight: 800 }}>New Subject</h3>
+              <button onClick={() => setShowSubjectModal(false)} style={{ background: 'none' }}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateSubject} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <input type="text" required placeholder="Subject Name (e.g. Operating Systems)" value={newSubName} onChange={(e) => setNewSubName(e.target.value)} style={{ padding: '10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>
+                <label>Accent Color:</label>
+                <input type="color" value={newSubColor} onChange={(e) => setNewSubColor(e.target.value)} />
+              </div>
+              <button type="submit" className="btn btn-primary">Create Subject</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Topic Modal */}
+      {showTopicModalForSubject && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(28, 25, 23, 0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120, padding: '16px' }}>
+          <div className="card" style={{ width: '100%', maxWidth: '420px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ fontSize: '18px', fontWeight: 800 }}>New Topic</h3>
+              <button onClick={() => setShowTopicModalForSubject(null)} style={{ background: 'none' }}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCreateTopic} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <input type="text" required placeholder="Topic Name (e.g. Dijkstra's Shortest Path)" value={newTopicName} onChange={(e) => setNewTopicName(e.target.value)} style={{ padding: '10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <button type="submit" className="btn btn-primary">Create Topic & Concept Lab</button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

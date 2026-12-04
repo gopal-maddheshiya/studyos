@@ -3,6 +3,7 @@ import { Topic } from '../models/Topic.js';
 import { Subject } from '../models/Subject.js';
 import { ConceptLab } from '../models/ConceptLab.js';
 import { Mistake } from '../models/Mistake.js';
+import { RevisionSchedule } from '../models/RevisionSchedule.js';
 import { authMiddleware } from '../middlewares/auth.js';
 import { calculateTopicMastery } from '../services/evidenceScoring.js';
 
@@ -106,17 +107,26 @@ topicRouter.get('/:id/lab', async (req: Request, res: Response, next: NextFuncti
 
     const mistakes = await Mistake.find({ topicId, userId }).sort({ createdAt: -1 });
 
+    // Calculate elapsed days since last revision for live Ebbinghaus decay computation
+    const daysSinceLastRevision = topic.lastRevisedAt
+      ? Math.max(0, Math.floor((Date.now() - new Date(topic.lastRevisedAt).getTime()) / (24 * 60 * 60 * 1000)))
+      : undefined;
+
     // Recompute real-time evidence score
-    const evidence = calculateTopicMastery(topic.lifecycleStatus, {
-      comprehensionScore: topic.comprehensionScore,
-      applicationScore: topic.applicationScore,
-      retentionScore: topic.retentionScore,
-      consistencyScore: topic.consistencyScore,
-      stabilityDays: topic.stabilityDays,
-      totalStudyMinutes: topic.totalStudyMinutes,
-      revisionCycleCount: topic.revisionCycleCount,
-      unresolvedMistakeCount: mistakes.filter((m) => m.status !== 'RESOLVED').length,
-    });
+    const evidence = calculateTopicMastery(
+      topic.lifecycleStatus,
+      {
+        comprehensionScore: topic.comprehensionScore,
+        applicationScore: topic.applicationScore,
+        retentionScore: topic.retentionScore,
+        consistencyScore: topic.consistencyScore,
+        stabilityDays: topic.stabilityDays,
+        totalStudyMinutes: topic.totalStudyMinutes,
+        revisionCycleCount: topic.revisionCycleCount,
+        unresolvedMistakeCount: mistakes.filter((m) => m.status !== 'RESOLVED').length,
+      },
+      daysSinceLastRevision
+    );
 
     res.json({
       success: true,
@@ -163,6 +173,30 @@ topicRouter.put('/:id/lab', async (req: Request, res: Response, next: NextFuncti
     );
 
     res.json({ success: true, data: { conceptLab: updated } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Delete Topic & associated owned ConceptLab / Revisions / Mistakes
+topicRouter.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const topic = await Topic.findOneAndDelete({ _id: req.params.id, userId });
+    if (!topic) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'TOPIC_NOT_FOUND', message: 'Topic not found.' },
+      });
+    }
+
+    await Promise.all([
+      ConceptLab.deleteMany({ topicId: topic._id, userId }),
+      RevisionSchedule.deleteMany({ topicId: topic._id, userId }),
+      Mistake.deleteMany({ topicId: topic._id, userId }),
+    ]);
+
+    res.json({ success: true, data: { deletedId: topic._id } });
   } catch (err) {
     next(err);
   }

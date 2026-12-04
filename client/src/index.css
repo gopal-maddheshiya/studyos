@@ -198,6 +198,34 @@ button {
   overflow: hidden;
   width: 100%;
 }
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .desktop-sidebar {
+    display: none !important;
+  }
+
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    padding: 4px 8px;
+    z-index: 60;
+    box-shadow: var(--shadow-md);
+  }
+
+  main {
+    padding-bottom: 72px;
+  }
+}
 .progress-bar-fill {
   background: var(--accent-terracotta);
   height: 100%;

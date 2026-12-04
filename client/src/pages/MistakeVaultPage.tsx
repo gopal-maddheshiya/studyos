@@ -1,29 +1,78 @@
-import { useState, useEffect } from 'react';
-import { AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { AlertTriangle, CheckCircle, XCircle, Plus, X } from 'lucide-react';
 import { api } from '../api/client.js';
-import type { IMistake } from '../api/types.js';
+import type { IMistake, ITopic } from '../api/types.js';
 
 export const MistakeVaultPage: React.FC = () => {
   const [mistakes, setMistakes] = useState<IMistake[]>([]);
   const [stats, setStats] = useState<any | null>(null);
+  const [topics, setTopics] = useState<ITopic[]>([]);
   const [selectedRootCause, setSelectedRootCause] = useState<string>('');
-  const [loading, setLoading] = useState<boolean>(true);
+  const [showModal, setShowModal] = useState(false);
 
-  const loadMistakes = async (rootCause?: string) => {
+  // Manual mistake fields
+  const [topicId, setTopicId] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [userAttempt, setUserAttempt] = useState('');
+  const [correctAnswer, setCorrectAnswer] = useState('');
+  const [rootCause, setRootCause] = useState('EDGE_CASE_BLINDNESS');
+  const [oneLineRule, setOneLineRule] = useState('');
+
+  const loadMistakes = useCallback(async (cause?: string) => {
     try {
-      const res = await api.getMistakes({ rootCause: rootCause || undefined });
+      const res = await api.getMistakes({ rootCause: cause || undefined });
       setMistakes(res.mistakes);
       setStats(res.stats);
     } catch (err) {
       console.error(err);
-    } finally {
-      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadMistakes(selectedRootCause);
-  }, [selectedRootCause]);
+    let active = true;
+    Promise.all([
+      api.getMistakes({ rootCause: selectedRootCause || undefined }),
+      api.getSubjects().catch(() => ({ subjects: [] })),
+    ])
+      .then(([res, subRes]) => {
+        if (!active) return;
+        setMistakes(res.mistakes);
+        setStats(res.stats);
+        const allTopics = (subRes.subjects || []).flatMap((s) => s.topics || []);
+        setTopics(allTopics);
+        if (allTopics.length > 0 && !topicId) {
+          setTopicId(allTopics[0]._id);
+        }
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [selectedRootCause, topicId]);
+
+  const handleCreateMistake = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topicId || !prompt.trim() || !correctAnswer.trim() || !oneLineRule.trim()) return;
+    try {
+      await api.createMistake({
+        topicId,
+        origin: 'PRACTICE',
+        prompt: prompt.trim(),
+        userErroneousAnswer: userAttempt.trim(),
+        correctAnswer: correctAnswer.trim(),
+        rootCause,
+        oneLineRule: oneLineRule.trim(),
+      });
+      setShowModal(false);
+      setPrompt('');
+      setUserAttempt('');
+      setCorrectAnswer('');
+      setOneLineRule('');
+      await loadMistakes(selectedRootCause);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const handleDrill = async (mistakeId: string, passed: boolean) => {
     try {
@@ -44,14 +93,21 @@ export const MistakeVaultPage: React.FC = () => {
 
   return (
     <div style={{ padding: '32px 40px', maxWidth: '1000px', margin: '0 auto' }}>
-      <div style={{ marginBottom: '28px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-          <AlertTriangle size={20} color="var(--accent-terracotta)" />
-          <h1 style={{ fontSize: '28px', fontWeight: 800 }}>The Mistake Vault</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '28px', flexWrap: 'wrap', gap: '16px' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+            <AlertTriangle size={20} color="var(--accent-terracotta)" />
+            <h1 style={{ fontSize: '28px', fontWeight: 800 }}>The Mistake Vault</h1>
+          </div>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '15px' }}>
+            "Mistakes are the highest-signal learning data in existence." Every failure routes here and requires 2 consecutive passed drills to resolve.
+          </p>
         </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '15px' }}>
-          "Mistakes are the highest-signal learning data in existence." Every quiz failure routes here and requires 2 consecutive passed drills to resolve.
-        </p>
+
+        <button onClick={() => setShowModal(true)} className="btn btn-primary">
+          <Plus size={16} />
+          <span>Log Manual Mistake</span>
+        </button>
       </div>
 
       {/* Stats Counter Bar */}
@@ -206,6 +262,38 @@ export const MistakeVaultPage: React.FC = () => {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Log Manual Mistake Modal */}
+      {showModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(28, 25, 23, 0.5)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 120, padding: '16px' }}>
+          <div className="card" style={{ width: '100%', maxWidth: '520px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h2 style={{ fontSize: '19px', fontWeight: 800 }}>Log Practice / Contest Mistake</h2>
+              <button onClick={() => setShowModal(false)} style={{ background: 'none' }}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleCreateMistake} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <select value={topicId} onChange={(e) => setTopicId(e.target.value)} required style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+                  <option value="">Select Topic...</option>
+                  {topics.map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
+                </select>
+                <select value={rootCause} onChange={(e) => setRootCause(e.target.value)} style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+                  <option value="EDGE_CASE_BLINDNESS">Edge Case Blindness</option>
+                  <option value="CONCEPTUAL_GAP">Conceptual Gap</option>
+                  <option value="EXECUTION_SLIP">Execution Slip</option>
+                  <option value="TIME_COMPLEXITY_EXCEEDED">Complexity Exceeded</option>
+                  <option value="PATTERN_MISIDENTIFICATION">Pattern Misidentification</option>
+                </select>
+              </div>
+              <input type="text" required placeholder="Question / Problem Context" value={prompt} onChange={(e) => setPrompt(e.target.value)} style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <input type="text" placeholder="Your Erroneous Attempt" value={userAttempt} onChange={(e) => setUserAttempt(e.target.value)} style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <input type="text" required placeholder="Verified Correct Solution / Approach" value={correctAnswer} onChange={(e) => setCorrectAnswer(e.target.value)} style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <input type="text" required placeholder="Mandatory One-Line Invariant Rule" value={oneLineRule} onChange={(e) => setOneLineRule(e.target.value)} style={{ padding: '9px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }} />
+              <button type="submit" className="btn btn-primary" style={{ padding: '12px' }}>Add to Mistake Vault</button>
+            </form>
+          </div>
         </div>
       )}
     </div>

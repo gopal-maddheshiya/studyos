@@ -5,7 +5,20 @@ import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
 import { RefreshSession } from '../models/RefreshSession.js';
+import { Subject } from '../models/Subject.js';
+import { Topic } from '../models/Topic.js';
+import { ConceptLab } from '../models/ConceptLab.js';
+import { RevisionSchedule } from '../models/RevisionSchedule.js';
+import { Mistake } from '../models/Mistake.js';
+import { StudySession } from '../models/StudySession.js';
+import { TimetableRoutine } from '../models/TimetableRoutine.js';
+import { ScheduledStudyBlock } from '../models/ScheduledStudyBlock.js';
+import { Exam } from '../models/Exam.js';
+import { Contest } from '../models/Contest.js';
+import { Project } from '../models/Project.js';
+import { Quiz, QuizSubmission } from '../models/Quiz.js';
 import { env } from '../config/env.js';
+import { getCivilDateParts } from '../services/revisionEngine.js';
 import { authMiddleware } from '../middlewares/auth.js';
 import { enforceAuthOriginPolicy } from '../middlewares/originValidation.js';
 
@@ -83,14 +96,46 @@ authRouter.post('/register', enforceAuthOriginPolicy, async (req: Request, res: 
   try {
     const { email, password, name, timezone } = req.body;
 
-    if (!email || !password || !name) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      typeof name !== 'string' ||
+      !email.trim() ||
+      !name.trim()
+    ) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Email, password, and name are required.' },
       });
     }
 
-    const existingUser = await User.findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(normalizedEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Please enter a valid email address.' },
+      });
+    }
+
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Password must be between 6 and 128 characters.' },
+      });
+    }
+
+    const targetTimezone = typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'Asia/Kolkata';
+    try {
+      getCivilDateParts(new Date(), targetTimezone);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_TIMEZONE', message: 'Specified timezone must be a valid IANA identifier.' },
+      });
+    }
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return res.status(409).json({
         success: false,
@@ -100,10 +145,10 @@ authRouter.post('/register', enforceAuthOriginPolicy, async (req: Request, res: 
 
     const passwordHash = await argon2.hash(password);
     const user = await User.create({
-      email,
+      email: normalizedEmail,
       passwordHash,
-      name,
-      timezone: timezone || 'Asia/Kolkata',
+      name: name.trim(),
+      timezone: targetTimezone,
     });
 
     const accessToken = createAccessToken(user);
@@ -140,7 +185,14 @@ authRouter.post('/register', enforceAuthOriginPolicy, async (req: Request, res: 
 authRouter.post('/login', enforceAuthOriginPolicy, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { email, password } = req.body;
-    const user = await User.findOne({ email });
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Email and password are required.' },
+      });
+    }
+
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
 
     if (!user || !(await argon2.verify(user.passwordHash, password))) {
       return res.status(401).json({
@@ -513,6 +565,231 @@ authRouter.get('/me', authMiddleware, async (req: Request, res: Response, next: 
     }
 
     res.json({ success: true, data: { user } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 6. Update Profile & Learning Preferences
+authRouter.patch('/me', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { name, timezone, preferences } = req.body;
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'USER_NOT_FOUND', message: 'User profile not found.' },
+      });
+    }
+
+    if (name !== undefined) {
+      const trimmed = String(name).trim();
+      if (!trimmed) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Name cannot be empty.' },
+        });
+      }
+      user.name = trimmed;
+    }
+
+    if (timezone !== undefined) {
+      try {
+        getCivilDateParts(new Date(), String(timezone));
+        user.timezone = String(timezone);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_TIMEZONE', message: 'Specified timezone must be a valid IANA identifier.' },
+        });
+      }
+    }
+
+    if (preferences && typeof preferences === 'object') {
+      if (
+        preferences.spacedAlgorithm &&
+        ['RULE_2_4_7', 'SM_2', 'FSRS'].includes(preferences.spacedAlgorithm)
+      ) {
+        user.preferences.spacedAlgorithm = preferences.spacedAlgorithm;
+      }
+      if (
+        preferences.missedBlockStrategy &&
+        ['PROMPT', 'AUTO_PUSH'].includes(preferences.missedBlockStrategy)
+      ) {
+        user.preferences.missedBlockStrategy = preferences.missedBlockStrategy;
+      }
+      if (preferences.quietHours && typeof preferences.quietHours === 'object') {
+        const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (preferences.quietHours.start && hhmm.test(preferences.quietHours.start)) {
+          user.preferences.quietHours.start = preferences.quietHours.start;
+        }
+        if (preferences.quietHours.end && hhmm.test(preferences.quietHours.end)) {
+          user.preferences.quietHours.end = preferences.quietHours.end;
+        }
+      }
+      if (preferences.notifications && typeof preferences.notifications === 'object') {
+        if (typeof preferences.notifications.email === 'boolean') {
+          user.preferences.notifications.email = preferences.notifications.email;
+        }
+        if (typeof preferences.notifications.telegram === 'boolean') {
+          user.preferences.notifications.telegram = preferences.notifications.telegram;
+        }
+        if (typeof preferences.notifications.webPush === 'boolean') {
+          user.preferences.notifications.webPush = preferences.notifications.webPush;
+        }
+      }
+    }
+
+    await user.save();
+
+    // Refresh accessToken cookie so JWT claims reflect updated timezone immediately
+    const freshAccessToken = createAccessToken(user);
+    setAuthCookies(res, freshAccessToken);
+
+    const safeUser = user.toObject();
+    delete (safeUser as any).passwordHash;
+
+    res.json({ success: true, data: { user: safeUser } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 7. Full GDPR / User Data Sovereignty JSON Export
+authRouter.get('/export', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const [
+      user,
+      subjects,
+      topics,
+      conceptLabs,
+      revisions,
+      mistakes,
+      sessions,
+      routines,
+      scheduledBlocks,
+      exams,
+      contests,
+      projects,
+    ] = await Promise.all([
+      User.findById(userId).select('-passwordHash'),
+      Subject.find({ userId }),
+      Topic.find({ userId }),
+      ConceptLab.find({ userId }),
+      RevisionSchedule.find({ userId }),
+      Mistake.find({ userId }),
+      StudySession.find({ userId }),
+      TimetableRoutine.find({ userId }),
+      ScheduledStudyBlock.find({ userId }),
+      Exam.find({ userId }),
+      Contest.find({ userId }),
+      Project.find({ userId }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        exportedAt: new Date().toISOString(),
+        schemaVersion: '1.0.0',
+        profile: user,
+        subjects,
+        topics,
+        conceptLabs,
+        revisions,
+        mistakes,
+        sessions,
+        routines,
+        scheduledBlocks,
+        exams,
+        contests,
+        projects,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 8. Change Password (with session revocation hygiene)
+authRouter.post('/change-password', enforceAuthOriginPolicy, authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { currentPassword, newPassword } = req.body;
+
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid currentPassword and newPassword (6-128 chars) are required.' },
+      });
+    }
+
+    const user = await User.findById(userId);
+    if (!user || !(await argon2.verify(user.passwordHash, currentPassword))) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_CREDENTIALS', message: 'Current password is incorrect.' },
+      });
+    }
+
+    user.passwordHash = await argon2.hash(newPassword);
+    await user.save();
+
+    // Revoke active refresh sessions so compromised tokens cannot survive password rotation
+    await RefreshSession.updateMany(
+      { userId, revokedAt: null },
+      { $set: { revokedAt: new Date(), revocationReason: 'LOGOUT' } }
+    );
+
+    res.json({ success: true, data: { message: 'Password updated successfully.' } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 9. GDPR Right to be Forgotten — Cascading Account Purge
+authRouter.delete('/me', enforceAuthOriginPolicy, authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { password } = req.body || {};
+
+    if (typeof password !== 'string' || !password) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Password confirmation is required to delete account.' },
+      });
+    }
+
+    const user = await User.findById(userId);
+    if (!user || !(await argon2.verify(user.passwordHash, password))) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'INVALID_CREDENTIALS', message: 'Password confirmation failed.' },
+      });
+    }
+
+    await Promise.all([
+      RefreshSession.deleteMany({ userId }),
+      Subject.deleteMany({ userId }),
+      Topic.deleteMany({ userId }),
+      ConceptLab.deleteMany({ userId }),
+      Quiz.deleteMany({ userId }),
+      QuizSubmission.deleteMany({ userId }),
+      RevisionSchedule.deleteMany({ userId }),
+      Mistake.deleteMany({ userId }),
+      StudySession.deleteMany({ userId }),
+      TimetableRoutine.deleteMany({ userId }),
+      ScheduledStudyBlock.deleteMany({ userId }),
+      Exam.deleteMany({ userId }),
+      Contest.deleteMany({ userId }),
+      Project.deleteMany({ userId }),
+      User.deleteOne({ _id: userId }),
+    ]);
+
+    clearAuthCookies(res);
+    res.json({ success: true, data: { message: 'Account and all associated records permanently deleted.' } });
   } catch (err) {
     next(err);
   }

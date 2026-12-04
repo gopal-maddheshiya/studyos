@@ -6,7 +6,7 @@ import { ConceptLab } from '../models/ConceptLab.js';
 import { Mistake } from '../models/Mistake.js';
 import { User } from '../models/User.js';
 import { authMiddleware } from '../middlewares/auth.js';
-import { defaultRevisionEngine } from '../services/revisionEngine.js';
+import { getRevisionEngine } from '../services/revisionEngine.js';
 import { calculateTopicMastery } from '../services/evidenceScoring.js';
 import {
   assembleDiagnosticChallenge,
@@ -256,8 +256,9 @@ revisionRouter.post('/:id/submit', async (req: Request, res: Response, next: Nex
         );
       }
 
-      // 7. Calculate next schedule using Rule247RevisionEngine
-      const scheduleResult = defaultRevisionEngine.calculateNextSchedule(
+      // 7. Calculate next schedule using user's configured revision engine
+      const activeEngine = getRevisionEngine(user?.preferences?.spacedAlgorithm);
+      const scheduleResult = activeEngine.calculateNextSchedule(
         revision.targetIntervalIndex,
         topic.revisionCycleCount,
         topic.stabilityDays,

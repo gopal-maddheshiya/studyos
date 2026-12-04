@@ -24,4 +24,19 @@ if (!parsedEnv.success) {
   process.exit(1);
 }
 
+const DEV_JWT_DEFAULT = 'studyos_super_secret_jwt_key_for_dev_mode_change_in_prod';
+const DEV_REFRESH_DEFAULT = 'studyos_super_secret_refresh_token_for_dev';
+
+if (parsedEnv.data.NODE_ENV === 'production') {
+  if (
+    parsedEnv.data.JWT_SECRET === DEV_JWT_DEFAULT ||
+    parsedEnv.data.JWT_SECRET.length < 32 ||
+    parsedEnv.data.REFRESH_TOKEN_SECRET === DEV_REFRESH_DEFAULT ||
+    parsedEnv.data.REFRESH_TOKEN_SECRET.length < 32
+  ) {
+    console.error('FATAL: Production deployment requires strong 32+ character JWT_SECRET and REFRESH_TOKEN_SECRET.');
+    process.exit(1);
+  }
+}
+
 export const env = parsedEnv.data;

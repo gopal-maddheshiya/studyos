@@ -213,5 +213,156 @@ export class Rule247RevisionEngine implements IRevisionEngine {
   }
 }
 
+export type SpacedAlgorithmType = 'RULE_2_4_7' | 'SM_2' | 'FSRS';
+
 export const defaultRevisionEngine = new Rule247RevisionEngine();
 export const revisionEngine = defaultRevisionEngine;
+
+/**
+ * SM-2 Spaced Repetition Algorithm Adapter
+ * Maps recallConfidence (1..5) and cycle progression to ease-factor-scaled intervals,
+ * while strictly enforcing the Day-1 contraction invariant on retrieval failure.
+ */
+export class SM2RevisionEngine implements IRevisionEngine {
+  calculateNextSchedule(
+    currentIntervalIndex: number,
+    currentCycleCount: number,
+    currentStabilityDays: number,
+    isPassing: boolean,
+    recallConfidence: number = 3,
+    timezone: string = 'Asia/Kolkata'
+  ): IRevisionScheduleResult {
+    const now = new Date();
+    const boundedConfidence = Math.min(5, Math.max(1, recallConfidence));
+
+    if (!isPassing) {
+      const newStabilityDays = Math.max(1.0, Math.round(currentStabilityDays * 0.5 * 10) / 10);
+      return {
+        nextIntervalIndex: currentIntervalIndex,
+        nextIntervalDays: 1,
+        nextScheduledDate: calculateCivilMidnight(now, 1, timezone),
+        newStabilityDays,
+        isPromoted: false,
+        cycleCountIncrement: 0,
+      };
+    }
+
+    // Derive SM-2 ease factor from current stability and confidence rating
+    const baseEF = Math.min(2.8, Math.max(1.3, 1.8 + (boundedConfidence - 2) * 0.2));
+    const qDelta = 5 - boundedConfidence;
+    const easeFactor = Math.max(1.3, baseEF + (0.1 - qDelta * (0.08 + qDelta * 0.02)));
+
+    let nextIntervalDays = 1;
+    let nextIntervalIndex = currentIntervalIndex + 1;
+    let cycleCountIncrement = 0;
+
+    if (currentIntervalIndex === 0) {
+      nextIntervalIndex = 1;
+      nextIntervalDays = 1;
+    } else if (currentIntervalIndex === 1) {
+      nextIntervalIndex = 2;
+      nextIntervalDays = 6;
+    } else {
+      const previousEquivalentDays = currentIntervalIndex === 2 ? 6 : Math.max(6, Math.round(currentStabilityDays));
+      nextIntervalDays = Math.min(60, Math.max(6, Math.round(previousEquivalentDays * easeFactor)));
+      nextIntervalIndex = currentIntervalIndex >= 3 ? 1 : 3;
+      if (currentIntervalIndex >= 3) {
+        cycleCountIncrement = 1;
+      }
+    }
+
+    const newStabilityDays = Math.round(
+      (currentStabilityDays * (1 + 0.12 * boundedConfidence) + nextIntervalDays * 0.4) * 10
+    ) / 10;
+
+    return {
+      nextIntervalIndex,
+      nextIntervalDays,
+      nextScheduledDate: calculateCivilMidnight(now, nextIntervalDays, timezone),
+      newStabilityDays,
+      isPromoted: true,
+      cycleCountIncrement,
+    };
+  }
+}
+
+/**
+ * FSRS v4-Inspired Memory Stability & Target Retrievability Engine
+ * Computes stability growth based on difficulty & recall grade, targeting 90% retrievability.
+ */
+export class FSRSRevisionEngine implements IRevisionEngine {
+  calculateNextSchedule(
+    currentIntervalIndex: number,
+    currentCycleCount: number,
+    currentStabilityDays: number,
+    isPassing: boolean,
+    recallConfidence: number = 3,
+    timezone: string = 'Asia/Kolkata'
+  ): IRevisionScheduleResult {
+    const now = new Date();
+    const boundedConfidence = Math.min(5, Math.max(1, recallConfidence));
+
+    if (!isPassing) {
+      const newStabilityDays = Math.max(1.0, Math.round(currentStabilityDays * 0.45 * 10) / 10);
+      return {
+        nextIntervalIndex: currentIntervalIndex,
+        nextIntervalDays: 1,
+        nextScheduledDate: calculateCivilMidnight(now, 1, timezone),
+        newStabilityDays,
+        isPromoted: false,
+        cycleCountIncrement: 0,
+      };
+    }
+
+    // Approximate topic difficulty inversely from confidence + cycle maturity (1..10 scale)
+    const difficulty = Math.min(9.5, Math.max(1.5, 7.5 - boundedConfidence * 0.9 - Math.min(2, currentCycleCount * 0.4)));
+    const safeStability = Math.max(1.5, currentStabilityDays);
+
+    // FSRS recall growth factor: lower difficulty & higher grade expand stability faster
+    const gradeMultiplier = boundedConfidence >= 4 ? 1.35 : boundedConfidence === 3 ? 1.0 : 0.75;
+    const growth =
+      1 +
+      Math.exp(0.45) *
+        (11 - difficulty) *
+        Math.pow(safeStability, -0.2) *
+        0.14 *
+        gradeMultiplier;
+
+    const newStabilityDays = Math.min(90, Math.round(safeStability * growth * 10) / 10);
+
+    // Target 90% retrievability interval: t = S * (-ln(0.9)) * scaling
+    const rawInterval = Math.round(newStabilityDays * 0.95);
+    const nextIntervalDays = Math.min(60, Math.max(currentIntervalIndex === 0 ? 2 : 1, rawInterval));
+
+    let nextIntervalIndex = currentIntervalIndex + 1;
+    let cycleCountIncrement = 0;
+    if (currentIntervalIndex >= 3) {
+      nextIntervalIndex = 1;
+      cycleCountIncrement = 1;
+    }
+
+    return {
+      nextIntervalIndex,
+      nextIntervalDays,
+      nextScheduledDate: calculateCivilMidnight(now, nextIntervalDays, timezone),
+      newStabilityDays,
+      isPromoted: true,
+      cycleCountIncrement,
+    };
+  }
+}
+
+export const sm2RevisionEngine = new SM2RevisionEngine();
+export const fsrsRevisionEngine = new FSRSRevisionEngine();
+
+export function getRevisionEngine(algorithm?: SpacedAlgorithmType): IRevisionEngine {
+  switch (algorithm) {
+    case 'SM_2':
+      return sm2RevisionEngine;
+    case 'FSRS':
+      return fsrsRevisionEngine;
+    case 'RULE_2_4_7':
+    default:
+      return defaultRevisionEngine;
+  }
+}

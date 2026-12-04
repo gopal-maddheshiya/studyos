@@ -5,23 +5,24 @@ import type { IRevisionSchedule } from '../api/types.js';
 
 interface RevisionsPageProps {
   onOpenRevision: (revision: IRevisionSchedule) => void;
+  refreshKey?: number;
 }
 
-export const RevisionsPage: React.FC<RevisionsPageProps> = ({ onOpenRevision }) => {
+export const RevisionsPage: React.FC<RevisionsPageProps> = ({ onOpenRevision, refreshKey = 0 }) => {
   const [revisions, setRevisions] = useState<IRevisionSchedule[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    api.getDueRevisions()
+    let active = true;
+    api
+      .getDueRevisions()
       .then((res) => {
-        setRevisions(res.revisions);
-        setLoading(false);
+        if (active) setRevisions(res.revisions);
       })
-      .catch((err) => {
-        console.error(err);
-        setLoading(false);
-      });
-  }, []);
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
 
   return (
     <div style={{ padding: '32px 40px', maxWidth: '1000px', margin: '0 auto' }}>

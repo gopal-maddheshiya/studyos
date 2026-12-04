@@ -10,9 +10,17 @@ import type {
   IRevisionDiagnosticResponse,
   IRevisionSubmitResponse,
   IDiagnosticAnswerSubmission,
+  IUserProfile,
+  ITimetableRoutine,
+  IRoutineBlock,
+  IExam,
+  IContest,
+  IUpsolveQueueItem,
+  IProject,
+  IInAppNotification,
 } from './types.js';
 
-const API_BASE = 'http://localhost:5001/api/v1';
+const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5001/api/v1';
 
 let refreshPromise: Promise<boolean> | null = null;
 
@@ -63,10 +71,50 @@ async function fetchJson<T>(url: string, options?: RequestInit, isRetry = false)
 
 export const api = {
   // Auth
+  register: async (data: { email: string; password: string; name: string; timezone?: string }) => {
+    return fetchJson<{ user: IUserProfile; accessToken: string }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   login: async (email: string, password: string) => {
-    return fetchJson<{ user: any }>('/auth/login', {
+    return fetchJson<{ user: IUserProfile; accessToken: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    });
+  },
+
+  getMe: async () => {
+    return fetchJson<{ user: IUserProfile }>('/auth/me');
+  },
+
+  updateMe: async (data: {
+    name?: string;
+    timezone?: string;
+    preferences?: Partial<IUserProfile['preferences']>;
+  }) => {
+    return fetchJson<{ user: IUserProfile }>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  exportUserData: async () => {
+    return fetchJson<any>('/auth/export');
+  },
+
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    return fetchJson<{ message: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  },
+
+  deleteAccount: async (password: string) => {
+    return fetchJson<{ message: string }>('/auth/me', {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
     });
   },
 
@@ -102,6 +150,14 @@ export const api = {
     });
   },
 
+  deleteSubject: async (subjectId: string) => {
+    return fetchJson<{ deletedId: string }>(`/subjects/${subjectId}`, { method: 'DELETE' });
+  },
+
+  deleteTopic: async (topicId: string) => {
+    return fetchJson<{ deletedId: string }>(`/topics/${topicId}`, { method: 'DELETE' });
+  },
+
   getTopicLab: async (topicId: string) => {
     return fetchJson<{
       topic: ITopic;
@@ -122,10 +178,13 @@ export const api = {
   },
 
   // Study Sessions
-  startSession: async (topicId: string) => {
+  startSession: async (topicId: string, timetableBlockId?: string) => {
     return fetchJson<{ sessionId: string; heartbeatIntervalSeconds: number }>('/sessions/start', {
       method: 'POST',
-      body: JSON.stringify({ topicId }),
+      body: JSON.stringify({
+        topicId,
+        ...(timetableBlockId && { timetableBlockId, wasPlanned: true }),
+      }),
     });
   },
 
@@ -197,6 +256,7 @@ export const api = {
       date: string;
       blocks: IScheduledStudyBlock[];
       missedBlocks: IScheduledStudyBlock[];
+      burnoutAlert?: { triggered: boolean; message: string } | null;
       planVsReality: {
         plannedMinutes: number;
         actualMinutes: number;
@@ -212,12 +272,40 @@ export const api = {
     });
   },
 
+  getRoutines: async () => {
+    return fetchJson<{ routines: ITimetableRoutine[] }>('/timetable/routines');
+  },
+
+  updateDayRoutine: async (dayOfWeek: number, blocks: IRoutineBlock[]) => {
+    return fetchJson<{ routine: ITimetableRoutine }>(`/timetable/routines/${dayOfWeek}`, {
+      method: 'PUT',
+      body: JSON.stringify({ blocks }),
+    });
+  },
+
   // Mistakes
   getMistakes: async (filter?: { rootCause?: string; status?: string }) => {
     const params = new URLSearchParams();
     if (filter?.rootCause) params.append('rootCause', filter.rootCause);
     if (filter?.status) params.append('status', filter.status);
     return fetchJson<{ mistakes: IMistake[]; stats: any }>(`/mistakes?${params.toString()}`);
+  },
+
+  createMistake: async (data: {
+    topicId: string;
+    origin?: string;
+    prompt: string;
+    codeSnippet?: string;
+    userErroneousAnswer?: string;
+    correctAnswer: string;
+    explanation?: string;
+    rootCause: string;
+    oneLineRule: string;
+  }) => {
+    return fetchJson<{ mistake: IMistake }>('/mistakes', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 
   drillMistake: async (mistakeId: string, passed: boolean) => {
@@ -236,6 +324,15 @@ export const api = {
       lifecycleCounts: Record<string, number>;
       mistakeLiquidationRate: number;
       unresolvedMistakesCount: number;
+      subjectHealth?: Array<{
+        subjectId: string;
+        name: string;
+        color: string;
+        topicCount: number;
+        avgMastery: number;
+        coveragePct: number;
+        overdueRevisionDebt: number;
+      }>;
       trajectory: {
         currentMastered: number;
         projected1YearBaseline: number;
@@ -244,5 +341,157 @@ export const api = {
         keyLever: string;
       };
     }>('/analytics/overview');
+  },
+
+  // Exams
+  getExams: async () => {
+    return fetchJson<{ exams: IExam[] }>('/exams');
+  },
+
+  createExam: async (data: {
+    title: string;
+    description?: string;
+    examDate: string;
+    dailyAvailableMinutes: number;
+    targetScore?: number;
+    syllabus: Array<{
+      itemId?: string;
+      title: string;
+      topicId?: string | null;
+      weightage: number;
+      baseHours: number;
+      completedHours?: number;
+    }>;
+  }) => {
+    return fetchJson<{ exam: IExam }>('/exams', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateExam: async (examId: string, data: Partial<IExam>) => {
+    return fetchJson<{ exam: IExam }>(`/exams/${examId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  logMockExam: async (examId: string, data: { title: string; scorePercentage: number; notes?: string }) => {
+    return fetchJson<{ exam: IExam }>(`/exams/${examId}/mocks`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteExam: async (examId: string) => {
+    return fetchJson<{ deletedId: string }>(`/exams/${examId}`, { method: 'DELETE' });
+  },
+
+  // Contests & Upsolve Queue
+  getContests: async () => {
+    return fetchJson<{
+      contests: IContest[];
+      upsolveQueue: IUpsolveQueueItem[];
+      stats: {
+        totalContests: number;
+        netRatingDelta: number;
+        solveRate: number;
+        pendingUpsolveCount: number;
+      };
+    }>('/contests');
+  },
+
+  createContest: async (data: {
+    platform: string;
+    contestName: string;
+    contestDate?: string;
+    rank?: number;
+    ratingBefore?: number;
+    ratingAfter?: number;
+    problemsAttempted?: number;
+    problemsSolved?: number;
+    notes?: string;
+    upsolveProblems?: Array<{
+      title: string;
+      problemUrl?: string;
+      difficulty?: 'EASY' | 'MEDIUM' | 'HARD';
+      topicId?: string | null;
+    }>;
+  }) => {
+    return fetchJson<{ contest: IContest }>('/contests', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  resolveUpsolveProblem: async (
+    contestId: string,
+    problemId: string,
+    data: {
+      topicId?: string;
+      resolutionNotes?: string;
+      logMistake?: {
+        rootCause: string;
+        oneLineRule: string;
+        userErroneousAnswer?: string;
+        correctAnswer?: string;
+      };
+    }
+  ) => {
+    return fetchJson<{ contest: IContest; mistake: IMistake | null; updatedTopic: ITopic | null }>(
+      `/contests/${contestId}/upsolve/${problemId}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  deleteContest: async (contestId: string) => {
+    return fetchJson<{ deletedId: string }>(`/contests/${contestId}`, { method: 'DELETE' });
+  },
+
+  // Projects
+  getProjects: async () => {
+    return fetchJson<{ projects: IProject[] }>('/projects');
+  },
+
+  createProject: async (data: {
+    title: string;
+    description?: string;
+    repoUrl?: string;
+    milestones?: Array<{
+      title: string;
+      dueDate?: string;
+      linkedTopicId?: string | null;
+      prUrl?: string;
+      tasks?: Array<{ title: string; completed?: boolean; loggedMinutes?: number }>;
+    }>;
+  }) => {
+    return fetchJson<{ project: IProject }>('/projects', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateProject: async (projectId: string, data: Partial<IProject>) => {
+    return fetchJson<{ project: IProject; creditedTopics: ITopic[] }>(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteProject: async (projectId: string) => {
+    return fetchJson<{ deletedId: string }>(`/projects/${projectId}`, { method: 'DELETE' });
+  },
+
+  // Notifications
+  getNotifications: async () => {
+    return fetchJson<{
+      notifications: IInAppNotification[];
+      count: number;
+      inQuietHours: boolean;
+      quietHours: { start: string; end: string };
+    }>('/notifications');
   },
 };

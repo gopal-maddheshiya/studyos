@@ -1,22 +1,32 @@
 import React, { useState, useEffect } from 'react';
-import { TrendingUp, Clock, RotateCcw, AlertTriangle, Sparkles, CheckCircle2 } from 'lucide-react';
+import { TrendingUp, Clock, RotateCcw, AlertTriangle, Sparkles, Sliders } from 'lucide-react';
 import { api } from '../api/client.js';
 
 export const AnalyticsPage: React.FC = () => {
   const [data, setData] = useState<any | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [extraDailyMins, setExtraDailyMins] = useState<number>(25);
+  const [targetCompliance, setTargetCompliance] = useState<number>(95);
 
   useEffect(() => {
-    api.getAnalytics()
+    let active = true;
+    api
+      .getAnalytics()
       .then((res) => {
-        setData(res);
-        setLoading(false);
+        if (active) setData(res);
       })
-      .catch((err) => {
-        console.error(err);
-        setLoading(false);
-      });
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const baseline1Year = data?.trajectory?.projected1YearBaseline ?? 42;
+  const currentMastered = data?.trajectory?.currentMastered ?? 4;
+  const velocityBoostFactor = 1 + extraDailyMins / 120;
+  const simulated1Year = Math.round(
+    currentMastered + (baseline1Year - currentMastered) * velocityBoostFactor * (targetCompliance / Math.max(40, data?.retrievalResilience || 80))
+  );
+  const savedWeeklyHours = Math.round(((targetCompliance - 60) / 10) * 0.9 * 10) / 10;
 
   return (
     <div style={{ padding: '32px 40px', maxWidth: '1000px', margin: '0 auto' }}>
@@ -158,6 +168,103 @@ export const AnalyticsPage: React.FC = () => {
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
             Mistakes resolved via 2 consecutive drill passes
+          </div>
+        </div>
+      </div>
+
+      {/* Subject Health Breakdown */}
+      {data?.subjectHealth && data.subjectHealth.length > 0 && (
+        <div className="card" style={{ marginBottom: '32px', padding: '24px' }}>
+          <h2 style={{ fontSize: '18px', fontWeight: 800, marginBottom: '6px' }}>
+            Subject Health Breakdown
+          </h2>
+          <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+            Coverage, mean mastery index, and overdue revision debt across each curriculum domain.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+            {data.subjectHealth.map((sub: any) => (
+              <div
+                key={sub.subjectId}
+                style={{
+                  padding: '14px',
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'var(--bg-canvas)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: sub.color || 'var(--accent-terracotta)' }} />
+                  <strong style={{ fontSize: '14px' }}>{sub.name}</strong>
+                </div>
+                <div style={{ fontSize: '22px', fontWeight: 800, color: 'var(--accent-terracotta)' }}>
+                  {sub.avgMastery}% <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>avg mastery</span>
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                  {sub.topicCount} topics • {sub.coveragePct}% retained • {sub.overdueRevisionDebt} overdue
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Behavioral Sensitivity Simulator */}
+      <div className="card" style={{ padding: '28px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+          <Sliders size={18} color="var(--accent-terracotta)" />
+          <h2 style={{ fontSize: '18px', fontWeight: 800 }}>Interactive Trajectory Sensitivity Levers</h2>
+        </div>
+        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '20px' }}>
+          Adjust your daily focus investment and Day-2 revision discipline to simulate your 12-month mastery output.
+        </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', marginBottom: '20px' }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 700, marginBottom: '8px' }}>
+              <span>Extra Daily Focus Investment</span>
+              <span style={{ color: 'var(--accent-terracotta)' }}>+{extraDailyMins} min/day</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={5}
+              value={extraDailyMins}
+              onChange={(e) => setExtraDailyMins(Number(e.target.value))}
+              style={{ width: '100%' }}
+            />
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 700, marginBottom: '8px' }}>
+              <span>Target 2-4-7 Revision Adherence</span>
+              <span style={{ color: 'var(--state-retained)' }}>{targetCompliance}%</span>
+            </div>
+            <input
+              type="range"
+              min={50}
+              max={100}
+              step={5}
+              value={targetCompliance}
+              onChange={(e) => setTargetCompliance(Number(e.target.value))}
+              style={{ width: '100%' }}
+            />
+          </div>
+        </div>
+
+        <div style={{ padding: '16px 20px', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+              Simulated 1-Year Mastered Topics
+            </div>
+            <div style={{ fontSize: '28px', fontWeight: 800, color: 'var(--accent-terracotta)' }}>
+              {simulated1Year} Topics
+            </div>
+          </div>
+          <div style={{ fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '460px' }}>
+            Maintaining <strong>{targetCompliance}%</strong> spaced revision compliance saves approximately{' '}
+            <strong>{Math.max(0, savedWeeklyHours)} hours/week</strong> of re-learning forgotten concepts, while{' '}
+            <strong>+{extraDailyMins}m/day</strong> adds +{Math.max(0, simulated1Year - baseline1Year)} mastered topics over baseline.
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { StudySession } from '../models/StudySession.js';
 import { Topic } from '../models/Topic.js';
+import { Mistake } from '../models/Mistake.js';
 import { ScheduledStudyBlock } from '../models/ScheduledStudyBlock.js';
 import { authMiddleware } from '../middlewares/auth.js';
 import { calculateTopicMastery } from '../services/evidenceScoring.js';
@@ -220,6 +221,12 @@ sessionRouter.post('/:id/finish', async (req: Request, res: Response, next: Next
       // Increment consistency score proportionally (100 pts per 120 mins)
       topic.consistencyScore = Math.min(100, Math.round((topic.totalStudyMinutes / 120) * 100));
 
+      const unresolvedMistakeCount = await Mistake.countDocuments({
+        topicId: topic._id,
+        userId,
+        status: { $ne: 'RESOLVED' },
+      });
+
       const evidence = calculateTopicMastery(topic.lifecycleStatus, {
         comprehensionScore: topic.comprehensionScore,
         applicationScore: topic.applicationScore,
@@ -228,7 +235,7 @@ sessionRouter.post('/:id/finish', async (req: Request, res: Response, next: Next
         stabilityDays: topic.stabilityDays,
         totalStudyMinutes: topic.totalStudyMinutes,
         revisionCycleCount: topic.revisionCycleCount,
-        unresolvedMistakeCount: 0,
+        unresolvedMistakeCount,
       });
 
       if (evidence.statusChanged) {
@@ -242,6 +249,20 @@ sessionRouter.post('/:id/finish', async (req: Request, res: Response, next: Next
       if (session.activeFocusMinutes >= 15 || topic.lifecycleStatus === 'LEARNING') {
         promptQuiz = true;
       }
+    }
+
+    // Update linked Timetable Study Block for accurate Plan vs Reality tracking
+    if (session.timetableBlockId) {
+      await ScheduledStudyBlock.findOneAndUpdate(
+        { _id: session.timetableBlockId, userId },
+        {
+          $inc: {
+            activeFocusMinutes: session.activeFocusMinutes,
+            actualMinutesLogged: durationMinutes,
+          },
+          $set: { status: 'COMPLETED' },
+        }
+      );
     }
 
     res.json({

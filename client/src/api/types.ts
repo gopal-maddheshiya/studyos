@@ -297,3 +297,171 @@ export interface IRevisionSubmitResponse {
   };
 }
 
+export type SpacedAlgorithmType = 'RULE_2_4_7' | 'SM_2' | 'FSRS';
+export type MissedBlockStrategy = 'PROMPT' | 'AUTO_PUSH';
+
+export interface IUserProfile {
+  _id?: string;
+  id?: string;
+  email: string;
+  name: string;
+  timezone: string;
+  roles?: string[];
+  preferences: {
+    quietHours: { start: string; end: string };
+    notifications: { email: boolean; telegram: boolean; webPush: boolean };
+    spacedAlgorithm: SpacedAlgorithmType;
+    missedBlockStrategy: MissedBlockStrategy;
+  };
+}
+
+export interface IRoutineBlock {
+  blockId: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  blockType: 'STUDY' | 'REVISION' | 'CONTEST' | 'PROJECT';
+  targetSubjectId?: string | null;
+}
+
+export interface ITimetableRoutine {
+  _id: string;
+  dayOfWeek: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  blocks: IRoutineBlock[];
+}
+
+export interface ISyllabusItem {
+  itemId: string;
+  title: string;
+  topicId?: string | null;
+  weightage: number;
+  baseHours: number;
+  completedHours: number;
+}
+
+export interface IMockExamLog {
+  logId: string;
+  title: string;
+  date: string;
+  scorePercentage: number;
+  notes?: string;
+}
+
+export interface IExamPhaseSummary {
+  phaseNumber: 1 | 2 | 3 | 4;
+  name: string;
+  windowLabel: string;
+  focusDirective: string;
+  isCurrent: boolean;
+}
+
+export interface IExamPlanResult {
+  daysRemaining: number;
+  totalAvailableHours: number;
+  totalRequiredHours: number;
+  completedHours: number;
+  remainingRequiredHours: number;
+  feasibilityIndex: number;
+  isFeasible: boolean;
+  deficitHours: number;
+  recommendedExtraMinutesPerDay: number;
+  readinessPercentage: number;
+  currentPhase: IExamPhaseSummary;
+  phases: IExamPhaseSummary[];
+  priorityAllocation: Array<{
+    itemId: string;
+    title: string;
+    weightage: number;
+    effectiveMastery: number;
+    remainingHours: number;
+    recommendedDailyMinutes: number;
+  }>;
+  alertMessage: string | null;
+}
+
+export interface IExam {
+  _id: string;
+  title: string;
+  description?: string;
+  examDate: string;
+  dailyAvailableMinutes: number;
+  targetScore: number;
+  status: 'PLANNING' | 'ACTIVE' | 'COMPLETED';
+  syllabus: ISyllabusItem[];
+  mockLogs: IMockExamLog[];
+  plan: IExamPlanResult;
+}
+
+export type ContestPlatform = 'LEETCODE' | 'CODEFORCES' | 'ATCODER' | 'HACKERRANK' | 'OTHER';
+
+export interface IUpsolveProblem {
+  problemId: string;
+  title: string;
+  problemUrl?: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  topicId?: any;
+  status: 'PENDING' | 'UPSOLVED';
+  mistakeId?: string | null;
+  resolutionNotes?: string;
+  resolvedAt?: string;
+}
+
+export interface IContest {
+  _id: string;
+  platform: ContestPlatform;
+  contestName: string;
+  contestDate: string;
+  rank?: number;
+  ratingBefore: number;
+  ratingAfter: number;
+  problemsAttempted: number;
+  problemsSolved: number;
+  notes?: string;
+  upsolveProblems: IUpsolveProblem[];
+}
+
+export interface IUpsolveQueueItem extends IUpsolveProblem {
+  contestId: string;
+  contestName: string;
+  platform: ContestPlatform;
+  contestDate: string;
+}
+
+export interface IProjectTask {
+  taskId: string;
+  title: string;
+  completed: boolean;
+  loggedMinutes: number;
+}
+
+export interface IProjectMilestone {
+  milestoneId: string;
+  title: string;
+  dueDate?: string | null;
+  linkedTopicId?: any;
+  prUrl?: string;
+  status: 'TODO' | 'IN_PROGRESS' | 'DONE';
+  evidenceCredited: boolean;
+  tasks: IProjectTask[];
+}
+
+export interface IProject {
+  _id: string;
+  title: string;
+  description: string;
+  repoUrl?: string;
+  status: 'PLANNING' | 'IN_PROGRESS' | 'COMPLETED';
+  milestones: IProjectMilestone[];
+  updatedAt?: string;
+}
+
+export interface IInAppNotification {
+  id: string;
+  type: 'REVISION_DUE' | 'SESSION_MISSED' | 'EXAM_PACE_ALERT' | 'CONTEST_UPSOLVE';
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  title: string;
+  message: string;
+  actionPath: string;
+  createdAt: string;
+}
+

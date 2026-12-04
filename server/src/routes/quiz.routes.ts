@@ -5,10 +5,11 @@ import { Topic } from '../models/Topic.js';
 import { ConceptLab } from '../models/ConceptLab.js';
 import { Mistake } from '../models/Mistake.js';
 import { RevisionSchedule } from '../models/RevisionSchedule.js';
+import { User } from '../models/User.js';
 import { authMiddleware } from '../middlewares/auth.js';
 import { generateQuizForTopic } from '../services/aiQuizService.js';
 import { calculateTopicMastery } from '../services/evidenceScoring.js';
-import { defaultRevisionEngine } from '../services/revisionEngine.js';
+import { getRevisionEngine } from '../services/revisionEngine.js';
 
 export const quizRouter = Router();
 
@@ -218,15 +219,17 @@ quizRouter.post('/:id/submit', async (req: Request, res: Response, next: NextFun
         submission.promotedState = evidence.newStatus;
         await submission.save();
 
-        // If promoted to ASSESSED for the first time, automatically schedule Revision 1 (+2 days)
+        // If promoted to ASSESSED for the first time, automatically schedule Revision 1
         if (evidence.newStatus === 'ASSESSED' && !topic.nextRevisionDueDate) {
-          const scheduleResult = defaultRevisionEngine.calculateNextSchedule(
+          const userDoc = await User.findById(userId).select('timezone preferences');
+          const activeEngine = getRevisionEngine(userDoc?.preferences?.spacedAlgorithm);
+          const scheduleResult = activeEngine.calculateNextSchedule(
             0,
             0,
             topic.stabilityDays,
             true,
             3,
-            req.user?.timezone || 'Asia/Kolkata'
+            userDoc?.timezone || req.user?.timezone || 'Asia/Kolkata'
           );
           topic.nextRevisionDueDate = scheduleResult.nextScheduledDate;
 

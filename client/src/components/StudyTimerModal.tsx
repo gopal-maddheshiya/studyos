@@ -5,6 +5,7 @@ import { api } from '../api/client.js';
 interface StudyTimerModalProps {
   topicId: string;
   topicName: string;
+  timetableBlockId?: string;
   onClose: () => void;
   onFinish: (result: { promptQuiz: boolean; topicId: string }) => void;
 }
@@ -12,6 +13,7 @@ interface StudyTimerModalProps {
 export const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
   topicId,
   topicName,
+  timetableBlockId,
   onClose,
   onFinish,
 }) => {
@@ -26,14 +28,14 @@ export const StudyTimerModal: React.FC<StudyTimerModalProps> = ({
   // 1. Initialize session on backend
   useEffect(() => {
     let mounted = true;
-    api.startSession(topicId).then((res) => {
+    api.startSession(topicId, timetableBlockId).then((res) => {
       if (mounted) setSessionId(res.sessionId);
     }).catch(console.error);
 
     return () => {
       mounted = false;
     };
-  }, [topicId]);
+  }, [topicId, timetableBlockId]);
 
   // Tab visibility listener: pause activity when user switches tabs or minimizes
   useEffect(() => {

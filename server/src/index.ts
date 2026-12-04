@@ -19,6 +19,10 @@ import { timetableRouter } from './routes/timetable.routes.js';
 import { mistakeRouter } from './routes/mistake.routes.js';
 import { analyticsRouter } from './routes/analytics.routes.js';
 import { seedRouter } from './routes/seed.routes.js';
+import { examRouter } from './routes/exam.routes.js';
+import { contestRouter } from './routes/contest.routes.js';
+import { projectRouter } from './routes/project.routes.js';
+import { notificationRouter } from './routes/notification.routes.js';
 
 const app = express();
 
@@ -68,6 +72,10 @@ app.use('/api/v1/timetable', timetableRouter);
 app.use('/api/v1/mistakes', mistakeRouter);
 app.use('/api/v1/analytics', analyticsRouter);
 app.use('/api/v1/seed', seedRouter);
+app.use('/api/v1/exams', examRouter);
+app.use('/api/v1/contests', contestRouter);
+app.use('/api/v1/projects', projectRouter);
+app.use('/api/v1/notifications', notificationRouter);
 
 // Centralized Error Handling
 app.use(errorHandler);
